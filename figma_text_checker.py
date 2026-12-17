@@ -1,118 +1,88 @@
 import json
 import os
-import re
-import sys
+
+import requests
 
 
-FIGMA_FILE_KEY = "LPWndbO8eHyADaqk0V5b8u"
-EXPORT_PATH = "test_file.json"
-
-
-def find_text_layers(node):
-    if node.get("type") == "TEXT":
-        yield node
+def find_text_layers(node, found):
+    if node["type"] == "TEXT":
+        found.append(node)
 
     for child in node.get("children", []):
-        yield from find_text_layers(child)
+        find_text_layers(child, found)
+
+    return found
 
 
-def fetch_figma_file():
+choice = input("Check the saved copy (1) or get a fresh one from Figma (2): ")
+while choice not in ["1", "2"]:
+    print("Please enter 1 or 2.")
+    choice = input("Check the saved copy (1) or get a fresh one from Figma (2): ")
+
+if choice == "2":
     token = os.environ.get("FIGMA_TOKEN")
     if not token:
         print("FIGMA_TOKEN environment variable not set.")
-        return False
+        exit()
 
-    try:
-        import requests
-    except ImportError:
-        print("The requests package is required to fetch a file from Figma.")
-        return False
+    file_key = "LPWndbO8eHyADaqk0V5b8u"
+    url = f"https://api.figma.com/v1/files/{file_key}"
+    headers = {"X-Figma-Token": token}
+    response = requests.get(url, headers=headers)
 
-    url = f"https://api.figma.com/v1/files/{FIGMA_FILE_KEY}"
-    response = requests.get(
-        url,
-        headers={"X-Figma-Token": token},
-        timeout=30,
-    )
-    if response.status_code != 200:
+    if response.status_code == 200:
+        data = response.json()
+        with open("test_file.json", "w") as f:
+            json.dump(data, f, indent=2)
+    else:
         print(
             "Failed to fetch data from Figma. Check token is valid. "
             f"Status code: {response.status_code}"
         )
-        return False
+        exit()
 
-    with open(EXPORT_PATH, "w", encoding="utf-8") as export_file:
-        json.dump(response.json(), export_file, indent=2)
-    return True
+try:
+    with open("test_file.json", "r") as f:
+        data = json.load(f)
+except FileNotFoundError:
+    print("Can't find test_file.json. Is it in this folder?")
+    exit()
+except json.JSONDecodeError:
+    print("test_file.json isn't valid JSON. Try exporting it again.")
+    exit()
 
+document = data["document"]
+pages = document["children"]
+problems_found = False
 
-def check_data(data):
-    problems_found = False
+for page in pages:
+    print(page["name"])
 
-    for page in data["document"]["children"]:
-        print(page["name"])
-        for frame in page.get("children", []):
-            frame_name = frame["name"]
-            if " / " not in frame_name:
-                print("frame needs a name:", frame_name)
-                problems_found = True
+    # A good frame name includes " / " to separate the page and frame names.
+    for frame in page["children"]:
+        if " / " not in frame["name"]:
+            print("frame needs a name:", frame["name"])
+            problems_found = True
 
-            for text in find_text_layers(frame):
-                match = re.search(r"\[(\d+)\]", text["name"])
-                if not match:
-                    continue
-
-                limit = int(match.group(1))
-                character_count = len(text["characters"])
-                if character_count > limit:
-                    percentage_text = (
-                        f"{round(character_count / limit * 100)}% of the limit"
-                        if limit
-                        else "exceeds a zero limit"
-                    )
+        texts = find_text_layers(frame, [])
+        for text in texts:
+            name = text["name"]
+            if "[" in name:
+                limit = int(name.split("[")[1].split("]")[0])
+                if len(text["characters"]) > limit:
+                    ratio = len(text["characters"]) / limit
                     print(
                         "too long:",
-                        frame_name,
+                        frame["name"],
                         "|",
-                        text["name"],
-                        character_count,
+                        name,
+                        len(text["characters"]),
                         "/",
                         limit,
-                        percentage_text,
+                        round(ratio * 100),
+                        "% of the limit",
                     )
                     problems_found = True
 
-    if not problems_found:
-        print("No problems found.")
-    return problems_found
-
-
-def main():
-    choice = input(
-        "Check the saved copy (1) or get a fresh one from Figma (2): "
-    )
-    while choice not in ("1", "2"):
-        print("Please enter 1 or 2.")
-        choice = input(
-            "Check the saved copy (1) or get a fresh one from Figma (2): "
-        )
-
-    if choice == "2" and not fetch_figma_file():
-        return 1
-
-    try:
-        with open(EXPORT_PATH, encoding="utf-8") as export_file:
-            data = json.load(export_file)
-    except FileNotFoundError:
-        print(f"Can't find {EXPORT_PATH}. Is it in this folder?")
-        return 1
-    except json.JSONDecodeError:
-        print(f"{EXPORT_PATH} isn't valid JSON. Try exporting it again.")
-        return 1
-
-    check_data(data)
-    return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main())
+if not problems_found:
+    print("No problems found.")
