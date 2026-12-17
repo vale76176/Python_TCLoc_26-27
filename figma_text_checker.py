@@ -1,7 +1,19 @@
+import csv
 import json
 import os
 
 import requests
+
+CSV_REPORT = "figma_text_issues.csv"
+CSV_FIELDS = [
+    "Issue",
+    "Page",
+    "Frame",
+    "Text layer",
+    "Characters",
+    "Limit",
+    "Percent of limit",
+]
 
 
 def find_text_layers(node, found):
@@ -54,6 +66,7 @@ except json.JSONDecodeError:
 document = data["document"]
 pages = document["children"]
 problems_found = False
+issues = []
 
 for page in pages:
     print(page["name"])
@@ -63,6 +76,13 @@ for page in pages:
         if " / " not in frame["name"]:
             print("frame needs a name:", frame["name"])
             problems_found = True
+            issues.append(
+                {
+                    "Issue": "frame_name",
+                    "Page": page["name"],
+                    "Frame": frame["name"],
+                }
+            )
 
         texts = find_text_layers(frame, [])
         for text in texts:
@@ -83,6 +103,24 @@ for page in pages:
                         "% of the limit",
                     )
                     problems_found = True
+                    issues.append(
+                        {
+                            "Issue": "text_too_long",
+                            "Page": page["name"],
+                            "Frame": frame["name"],
+                            "Text layer": name,
+                            "Characters": len(text["characters"]),
+                            "Limit": limit,
+                            "Percent of limit": round(ratio * 100),
+                        }
+                    )
+
+with open(CSV_REPORT, "w", newline="", encoding="utf-8") as report_file:
+    writer = csv.DictWriter(report_file, fieldnames=CSV_FIELDS)
+    writer.writeheader()
+    writer.writerows(issues)
 
 if not problems_found:
     print("No problems found.")
+
+print(f"CSV report written to {CSV_REPORT}")
